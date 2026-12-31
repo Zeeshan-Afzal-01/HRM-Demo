@@ -1,0 +1,77 @@
+(() => {
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const root = document.documentElement;
+const el = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstChild; };
+/* remembered choices */
+const keep = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+const q = new URLSearchParams(location.search);
+const setLang = (l) => { root.lang = l; root.dir = l === 'ur' ? 'rtl' : 'ltr'; $$('[data-ur]').forEach((n) => { n.dataset.en ??= n.textContent; n.textContent = l === 'ur' ? n.dataset.ur : n.dataset.en; }); };
+const setState = (s) => { const m = $('main'); if (m) m.dataset.state = s; };
+const apply = { theme: (v) => (root.dataset.theme = v), lang: setLang, state: setState };
+const start = { theme: q.get('theme') || keep.get('theme') || 'light', lang: q.get('lang') || keep.get('lang') || 'en', state: q.get('state') || 'ready' };
+for (const k in start) apply[k](start[k]);
+/* dialogs and side panels */
+let opener = null;
+const open = (id, from) => { const d = document.getElementById(id); if (!d) return; opener = from || document.activeElement; hidePops(); if (!d.open) d.showModal(); const f = $('[autofocus]', d); if (f) f.focus(); };
+const setPeek = (v) => { const u = new URL(location.href); v ? u.searchParams.set('peek', v) : u.searchParams.delete('peek'); try { history[v ? 'pushState' : 'replaceState']({}, '', u); } catch {} };
+document.addEventListener('close', (e) => { if (e.target.matches?.('dialog')) { if (e.target.dataset.peek !== undefined) setPeek(null); const o = opener; opener = null; o?.isConnected && o.focus(); } }, true);
+addEventListener('popstate', () => { const p = new URLSearchParams(location.search).get('peek'); $$('dialog[data-peek][open]').forEach((d) => !p && d.close()); });
+/* popovers hang from what they explain */
+const place = (p, a) => { const r = a.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight; const mid = r.left; let x = Math.max(12, Math.min(innerWidth - w - 12, r.left + w > innerWidth - 12 ? r.right - w : r.left)); const up = r.bottom + h + 12 > innerHeight && r.top - h - 12 > 0; p.classList.toggle('up', up); p.style.left = x + 'px'; p.style.top = (up ? r.top - h - 6 : r.bottom + 6) + 'px'; p.style.setProperty('--nx', Math.max(8, Math.min(w - 20, mid - x - 6)) + 'px'); };
+const hidePops = () => $$('.pop:popover-open').forEach((p) => p.hidePopover());
+const pop = (id, a) => { const p = document.getElementById(id); if (!p) return; if (p.matches(':popover-open') && p._a === a) return p.hidePopover(); hidePops(); p._a = a; (a.closest('dialog') || document.body).append(p); p.showPopover(); place(p, a); a.setAttribute('aria-expanded', 'true'); };
+document.addEventListener('toggle', (e) => { const p = e.target; if (p.matches?.('.pop') && e.newState === 'closed') { p._a?.removeAttribute('aria-expanded'); if (p.contains(document.activeElement) || document.activeElement === document.body) p._a?.focus?.(); } }, true);
+addEventListener('scroll', (e) => { if (!e.target.closest?.('.pop')) $$('.pop:popover-open').forEach((p) => p._a && place(p, p._a)); }, true);
+/* toast: only for results already visible */
+const toast = (msg, undo) => { $('.toast')?.remove(); const t = el(`<div class="toast" role="status"><span></span>${undo ? '<button>Undo</button>' : ''}<button aria-label="Close">${undo ? 'Close' : '×'}</button></div>`); $('span', t).textContent = msg; const [a, b] = $$('button', t); if (undo) a.onclick = () => { undo(); t.remove(); }; (b || a).onclick = () => t.remove(); document.body.append(t); if (!undo) setTimeout(() => t.remove(), 7000); };
+/* sign-off line replaces the buttons */
+const decide = (b) => { const box = document.querySelector(b.dataset.target) || b.closest('[data-decision]'); if (!box) return; const old = box.innerHTML, no = b.dataset.decide === 'Rejected', why = b.closest('dialog') && $('textarea,select', b.closest('dialog'))?.value; b.closest('dialog')?.close(); box.innerHTML = `<span class="tag t-${no ? 'bad' : 'ok'}" tabindex="-1">${b.dataset.decide}</span>${why ? '<p class="q xs" style="margin-top:6px"></p>' : ''}`; if (why) $('p', box).textContent = why; box.dataset.done = '1'; $('.tag', box).focus(); document.dispatchEvent(new CustomEvent('decided', { detail: { box, undo: false } })); toast(b.dataset.say || b.dataset.decide + '.', () => { box.innerHTML = old; delete box.dataset.done; document.dispatchEvent(new CustomEvent('decided', { detail: { box, undo: true } })); $('button', box)?.focus(); }); };
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-open],[data-close],[data-pop],[data-toast],[data-decide],[data-press],[data-set],[data-go]');
+  if (e.target.matches('dialog') && !e.target.matches('[data-stay]')) { const r = e.target.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) e.target.close(); return; }
+  if (!t) return; const d = t.dataset;
+  if (d.set) { const [k, v] = d.set.split(':'); apply[k](v); if (k !== 'state') keep.set(k, v); $$(`[data-set^="${k}:"]`).forEach((b) => b.setAttribute('aria-pressed', b === t)); return; }
+  if (d.press !== undefined) { t.setAttribute('aria-pressed', t.getAttribute('aria-pressed') !== 'true'); if (d.press) toast(d.press); return; }
+  if (d.decide) return decide(t);
+  if (d.close !== undefined) t.closest('dialog')?.close();
+  if (d.toast) toast(d.toast, d.undo !== undefined ? () => toast('Undone.') : null);
+  if (d.pop) return pop(d.pop, t);
+  if (d.open) { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); if (d.peek) { document.dispatchEvent(new CustomEvent('peek', { detail: d.peek })); setPeek(d.peek); } open(d.open, t); }
+});
+document.addEventListener('submit', (e) => { e.preventDefault(); const f = e.target, b = e.submitter; if (b?.dataset.done) { f.closest('dialog')?.close(); toast(b.dataset.done); } });
+/* any mark with data-tip: hover and focus */
+let tip; const showTip = (n, x, y) => { tip ??= document.body.appendChild(el('<div class="tip" role="tooltip"></div>')); tip.hidden = false; tip.textContent = n.dataset.tip; const w = tip.offsetWidth, h = tip.offsetHeight; tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, x - w / 2)) + 'px'; tip.style.top = (y - h - 12 < 4 ? y + 18 : y - h - 12) + 'px'; };
+document.addEventListener('pointermove', (e) => { const n = e.target.closest?.('[data-tip]'); if (n) showTip(n, e.clientX, e.clientY); else if (tip) tip.hidden = true; });
+document.addEventListener('focusin', (e) => { const n = e.target.closest?.('[data-tip]'); if (n && n.matches(':focus-visible')) { const r = n.getBoundingClientRect(); showTip(n, r.left + r.width / 2, r.top); } else if (tip) tip.hidden = true; });
+/* slider and its number box */
+$$('[data-pair]').forEach((n) => n.addEventListener('input', () => { const o = document.getElementById(n.dataset.pair); if (o) o.value = n.value; document.dispatchEvent(new CustomEvent('slide', { detail: n })); }));
+/* grids: arrow keys move, Enter opens */
+$$('[data-grid]').forEach((g) => { const cols = +g.dataset.grid, cells = $$('[data-cell]', g); cells.forEach((c, i) => (c.tabIndex = i ? -1 : 0)); g.addEventListener('keydown', (e) => { const i = cells.indexOf(document.activeElement); if (i < 0) return; const rtl = root.dir === 'rtl' ? -1 : 1; const step = { ArrowRight: rtl, ArrowLeft: -rtl, ArrowDown: cols, ArrowUp: -cols }[e.key]; if (!step || !cells[i + step]) return; e.preventDefault(); cells[i].tabIndex = -1; cells[i + step].tabIndex = 0; cells[i + step].focus(); }); });
+/* tabs */
+$$('[role=tablist]').forEach((l) => { const t = $$('[role=tab]', l); const pick = (n) => t.forEach((x) => { const on = x === n; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; document.getElementById(x.getAttribute('aria-controls')).hidden = !on; }); t.forEach((x) => (x.onclick = () => pick(x))); l.addEventListener('keydown', (e) => { const i = t.indexOf(document.activeElement), n = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (n) { const y = t[(i + n + t.length) % t.length]; pick(y); y.focus(); } }); });
+/* carousel: buttons only, never by itself */
+$$('[data-carousel]').forEach((c) => { const s = $$('[data-slide]', c), n = $('[data-count]', c); let i = 0; const go = (d) => { i = (i + d + s.length) % s.length; s.forEach((x, k) => (x.hidden = k !== i)); if (n) n.textContent = `${i + 1} of ${s.length}`; }; go(0); $('[data-prev]', c).onclick = () => go(-1); $('[data-next]', c).onclick = () => go(1); });
+/* command search */
+const cmd = $('#cmd'); if (cmd) { const inp = $('input', cmd), items = $$('a', cmd); const run = () => { const v = inp.value.trim().toLowerCase(); let n = 0; items.forEach((a) => { const on = (!v && n < 8) || (v && a.textContent.toLowerCase().includes(v) && n < 10); a.hidden = !on; if (on) n++; }); $('.none', cmd).hidden = n > 0; }; inp.addEventListener('input', run); run(); cmd.addEventListener('keydown', (e) => { const v = items.filter((a) => !a.hidden), i = v.indexOf(document.activeElement); if (e.key === 'ArrowDown') { e.preventDefault(); (v[i + 1] || v[0])?.focus(); } if (e.key === 'ArrowUp') { e.preventDefault(); (i > 0 ? v[i - 1] : inp).focus(); } if (e.key === 'Enter' && document.activeElement === inp) v[0]?.click(); }); }
+addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'k' && cmd) { e.preventDefault(); open('cmd'); } });
+for (const k in start) $$(`[data-set="${k}:${start[k]}"]`).forEach((b) => b.setAttribute('aria-pressed', 'true'));
+
+/* table search, filters, selection */
+$$('.card').forEach((c) => { const inp = $('[data-filter]', c), ss = $$('[data-sel]', c), views = [$$('tbody tr:not(.tot)', c), $$('[data-item]', c)].filter((v) => v.length), out = $('[data-shown]', c), pg = $('[data-pages]', c), size = pg ? 15 : 1e9; let at = 0; if (!inp && !ss.length) return;
+  const run = () => { const v = (inp?.value || '').toLowerCase(); let n = 0; views.forEach((rows) => { rows.sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1)); const hit = rows.filter((r) => { const x = r.textContent.toLowerCase() + ' ' + [r, ...$$('[data-k]', r)].map((e) => e.dataset.k || '').join(' ').toLowerCase(); return x.includes(v) && ss.every((s) => x.includes(s.value.toLowerCase())); }); n = hit.length; at = Math.min(at, Math.max(0, Math.ceil(n / size) - 1)); rows.forEach((r) => (r.hidden = true)); hit.slice(at * size, at * size + size).forEach((r) => (r.hidden = false)); });
+    if (out) out.textContent = n ? (pg ? `${at * size + 1} to ${Math.min(n, at * size + size)} of ${n}` : `Showing ${n} of ${views[0].length}`) : 'Nothing matches. Clear the search or filters.';
+    if (pg) { const N = Math.ceil(n / size), L = [...new Set([0, at - 1, at, at + 1, N - 1])].filter((i) => i >= 0 && i < N); pg.innerHTML = N < 2 ? '' : L.map((i, k) => (k && i - L[k - 1] > 1 ? '<span>…</span>' : '') + `<button data-p="${i}"${i === at ? ' aria-current="page"' : ''} aria-label="Page ${i + 1}">${i + 1}</button>`).join(''); } };
+  pg?.addEventListener('click', (e) => { const b = e.target.closest('[data-p]'); if (b) { at = +b.dataset.p; run(); } }); inp?.addEventListener('input', () => { at = 0; run(); }); ss.forEach((s) => s.addEventListener('change', () => { at = 0; run(); })); c.addEventListener('sorted', () => { at = 0; run(); }); run(); });
+/* click a heading to sort */
+$$('.t:not(.tsg):not(.perm):not(#rz) thead th').forEach((th) => { if (!th.textContent.trim() || th.querySelector('input')) return; th.tabIndex = 0; th.classList.add('srt'); const go = () => { const tb = th.closest('table'), i = th.cellIndex, up = th.getAttribute('aria-sort') !== 'ascending'; $$('th', tb).forEach((x) => x.removeAttribute('aria-sort')); th.setAttribute('aria-sort', up ? 'ascending' : 'descending'); const val = (r) => { const x = r.cells[i].innerText || r.cells[i].textContent, d = Date.parse(x), n = parseFloat(x.replace(/[^\d.−-]/g, '').replace('−', '-')); return /^\d{1,2} \w{3}( \d{4})?$/.test(x.trim()) ? Date.parse(/\d{4}/.test(x) ? x : x + ' 2026') : th.classList.contains('num') ? n || 0 : x.trim().toLowerCase(); }; const rows = $$('tbody tr:not(.tot)', tb).map((r) => [val(r), r]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0) * (up ? 1 : -1)), end = $('tbody .tot', tb); rows.forEach(([, r]) => tb.tBodies[0].insertBefore(r, end)); th.closest('.card')?.dispatchEvent(new Event('sorted')); }; th.addEventListener('click', go); th.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }); });
+document.addEventListener('click', (e) => e.target.closest('[data-flip]')?.classList.toggle('turn'));
+$$('table').forEach((tb) => { const all = $('thead input[type=checkbox]', tb), one = $$('tbody input[type=checkbox]', tb); if (!all) return; const bulk = $('.bulk'); const run = () => { const n = one.filter((c) => c.checked).length; all.checked = n === one.length; all.indeterminate = n > 0 && n < one.length; if (bulk) { bulk.hidden = !n; $('b', bulk).textContent = n + ' selected'; } }; all.onchange = () => { one.forEach((c) => (c.checked = all.checked && !c.closest('tr').hidden)); run(); }; one.forEach((c) => (c.onchange = run)); });
+/* one choice in a group */
+$$('.seg[data-one]').forEach((g) => g.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; $$('button', g).forEach((x) => x.setAttribute('aria-pressed', x === b)); if (b.dataset.show) $$('[data-view]').forEach((v) => (v.hidden = v.dataset.view !== b.dataset.show)); }));
+$('.nav-x')?.addEventListener('click', (e) => { document.body.classList.add('nav-open'); e.stopPropagation(); }); document.addEventListener('click', (e) => { if (!e.target.closest('.side-nav')) document.body.classList.remove('nav-open'); });
+$('.nav [aria-current]')?.scrollIntoView({ block: 'nearest' });
+/* boards: drag, or use the menu */
+$$('[data-board]').forEach((B) => { let d; const cnt = () => $$('[data-stage]', B).forEach((c) => ($('.cnt', c).textContent = $$('[data-card]', c).length)); const mv = (c, col, quiet) => { const from = c.closest('[data-stage]'); if (!col || from === col) return; $('.cards', col).prepend(c); cnt(); if (!quiet) toast(`${c.dataset.card} moved to ${col.dataset.stage}.`, () => mv(c, from, 1)); }; B.addEventListener('dragstart', (e) => { d = e.target.closest('[data-card]'); d.classList.add('lift'); }); B.addEventListener('dragend', () => { d?.classList.remove('lift'); $$('.over', B).forEach((x) => x.classList.remove('over')); }); B.addEventListener('dragover', (e) => { const c = e.target.closest('[data-stage]'); if (!c) return; e.preventDefault(); $$('.over', B).forEach((x) => x !== c && x.classList.remove('over')); c.classList.add('over'); }); B.addEventListener('drop', (e) => { e.preventDefault(); mv(d, e.target.closest('[data-stage]')); }); let w; document.addEventListener('click', (e) => { const m = e.target.closest('[data-pop=move]'); if (m) w = m.closest('[data-card]'); const t = e.target.closest('[data-to]'); if (t) { hidePops(); mv(w, $(`[data-stage="${t.dataset.to}"]`, B)); } }); });
+window.ui = { $, $$, open, pop, toast, el, decide };
+const pk = q.get('peek'); addEventListener('DOMContentLoaded', () => { if (pk) { const d = $('dialog[data-peek]'); if (d) { document.dispatchEvent(new CustomEvent('peek', { detail: pk })); open(d.id); } } });
+})();
